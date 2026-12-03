@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpen, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { isStaffRole, obterRoleUsuario } from "@/lib/auth-role";
 import type { RoleUsuario } from "@/types/database";
@@ -64,29 +64,30 @@ export function SiteHeader() {
 
   const navItems = isStaff
     ? [
-        { href: "/", label: "Acervo e Consulta" },
-        { href: "/recepcao", label: "Recepção" },
-        { href: "/relatorios", label: "Relatórios" },
-      ]
+      { href: "/", label: "Acervo e Consulta" },
+      { href: "/recepcao", label: "Recepção" },
+      { href: "/relatorios", label: "Relatórios" },
+    ]
     : userEmail
-    ? [
+      ? [
         { href: "/", label: "Acervo e Consulta" },
         { href: "/leitor", label: "Minha conta" },
       ]
-    : [{ href: "/", label: "Acervo e Consulta" }];
+      : [{ href: "/", label: "Acervo e Consulta" }];
 
   return (
     <header className="bg-white border-b border-stone-200">
-      <div className="h-1 bg-brand-800" aria-hidden="true" />
+      <div className="h-1.5 bg-brand-600" aria-hidden="true" />
+      <div className="h-0.5 bg-accent" aria-hidden="true" />
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="min-h-[64px] py-3 flex flex-wrap items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5 group">
-            <BookOpen
-              className="w-5 h-5 text-brand-700 shrink-0"
-              strokeWidth={1.75}
-              aria-hidden="true"
+          <Link href="/" className="flex items-center gap-3 group">
+            <img
+              src="/images/logo-choro.jpeg"
+              alt="Brasão do Governo Municipal de Choró"
+              className="h-11 w-11 object-contain shrink-0"
             />
-            <div className="leading-tight">
+            <div className="leading-tight pl-3 border-l border-stone-200">
               <span className="text-base font-semibold tracking-tight text-stone-950 block">
                 SisBib-Choró
               </span>
@@ -107,11 +108,10 @@ export function SiteHeader() {
                     key={item.href}
                     href={item.href}
                     aria-current={ativo ? "page" : undefined}
-                    className={`text-sm py-1 border-b-2 transition ${
-                      ativo
+                    className={`text-sm py-1 border-b-2 transition ${ativo
                         ? "border-brand-700 text-stone-950 font-medium"
                         : "border-transparent text-stone-600 hover:text-stone-950"
-                    }`}
+                      }`}
                   >
                     {item.label}
                   </Link>

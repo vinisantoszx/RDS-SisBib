@@ -9,15 +9,20 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // Paleta oficial extraída do portal da Prefeitura Municipal de Choró (style.php)
         brand: {
-          50: "#f3f5f8",
-          100: "#e4e9f0",
-          200: "#c8d3e0",
-          500: "#2c4a6e",
-          600: "#223b59",
-          700: "#1a2e47",
-          800: "#142438",
-          900: "#0f1b2b",
+          50: "#f2f2fa",
+          100: "#e2e3f4",
+          200: "#c5c6e8",
+          500: "#4c4da6",
+          600: "#3d3e8e",
+          700: "#323276",
+          800: "#26265c",
+          900: "#1c1c45",
+        },
+        accent: {
+          DEFAULT: "#fecd2b",
+          dark: "#d9a90e",
         },
       },
     },

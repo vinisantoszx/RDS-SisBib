@@ -4,14 +4,14 @@
 
 @layer base {
   html {
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    color: #1c1917;
-    background-color: #faf9f6;
+    font-family: "Roboto", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, Helvetica, sans-serif;
+    color: #303030;
+    background-color: #f6f7f8;
   }
 
-  /* Foco visível de alto contraste para acessibilidade por teclado */
+  /* Foco visível de alto contraste (azul institucional da Prefeitura de Choró) */
   *:focus-visible {
-    outline: 2px solid #1a2e47;
+    outline: 2px solid #323276;
     outline-offset: 2px;
   }
 }
