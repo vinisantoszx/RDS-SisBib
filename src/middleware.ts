@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isStaffRole, obterRoleUsuario } from "@/lib/auth-role";
 
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -38,27 +39,39 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
-  const isProtectedRoute =
+  const isStaffRoute =
     pathname.startsWith("/recepcao") || pathname.startsWith("/relatorios");
+  const isLeitorRoute = pathname.startsWith("/leitor");
+  const isAuthPage = pathname === "/login" || pathname === "/cadastro";
 
-  // RNF09: exigir autenticação em 100% das funções do bibliotecário e do gestor
-  if (isProtectedRoute && !user) {
+  if ((isStaffRoute || isLeitorRoute) && !user) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.searchParams.set("redirect", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // Se já estiver autenticado e acessar /login, redireciona para a recepção
-  if (pathname === "/login" && user) {
-    const recepcaoUrl = request.nextUrl.clone();
-    recepcaoUrl.pathname = "/recepcao";
-    return NextResponse.redirect(recepcaoUrl);
+  if (user && (isStaffRoute || isAuthPage)) {
+    const role = await obterRoleUsuario(supabase, user);
+
+    // Leitor não pode acessar rotas administrativas da recepção ou secretaria
+    if (isStaffRoute && !isStaffRole(role)) {
+      const leitorUrl = request.nextUrl.clone();
+      leitorUrl.pathname = "/leitor";
+      return NextResponse.redirect(leitorUrl);
+    }
+
+    // Usuário já autenticado que tenta acessar /login ou /cadastro vai para sua área
+    if (isAuthPage) {
+      const destinoUrl = request.nextUrl.clone();
+      destinoUrl.pathname = isStaffRole(role) ? "/recepcao" : "/leitor";
+      return NextResponse.redirect(destinoUrl);
+    }
   }
 
   return supabaseResponse;
 }
 
 export const config = {
-  matcher: ["/recepcao/:path*", "/relatorios/:path*", "/login"],
+  matcher: ["/recepcao/:path*", "/relatorios/:path*", "/leitor/:path*", "/login", "/cadastro"],
 };

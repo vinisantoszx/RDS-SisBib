@@ -1,11 +1,14 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
+import Link from "next/link";
 import { Search, AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatarDataBR } from "@/lib/regras-negocio";
-import { ConsultaPublicaEmprestimo, Obra } from "@/types/database";
+import { isStaffRole, obterRoleUsuario } from "@/lib/auth-role";
+import { ConsultaPublicaEmprestimo, Obra, RoleUsuario } from "@/types/database";
 import { Pagination } from "@/components/Pagination";
+import { EmprestimoModal } from "@/components/EmprestimoModal";
 
 type FiltroStatusObra = "todos" | "disponivel" | "indisponivel";
 const ITENS_POR_PAGINA = 10;
@@ -20,6 +23,9 @@ export default function ConsultaPublicaPage() {
   const [categoriaFiltro, setCategoriaFiltro] = useState("Todas");
   const [statusFiltro, setStatusFiltro] = useState<FiltroStatusObra>("todos");
   const [paginaAtual, setPaginaAtual] = useState(1);
+
+  const [roleUsuario, setRoleUsuario] = useState<RoleUsuario | null>(null);
+  const [obraParaEmprestimo, setObraParaEmprestimo] = useState<Obra | null>(null);
 
   const [documentoInput, setDocumentoInput] = useState("");
   const [dataNascimentoInput, setDataNascimentoInput] = useState("");
@@ -53,9 +59,18 @@ export default function ConsultaPublicaPage() {
 
   useEffect(() => {
     carregarAcervo();
+
+    const supabase = createClient();
+    supabase.auth.getUser().then(async ({ data }) => {
+      if (data.user) {
+        const r = await obterRoleUsuario(supabase, data.user);
+        setRoleUsuario(r);
+      } else {
+        setRoleUsuario(null);
+      }
+    });
   }, []);
 
-  // Volta para a página 1 quando qualquer filtro muda
   useEffect(() => {
     setPaginaAtual(1);
   }, [termoBusca, categoriaFiltro, statusFiltro]);
@@ -88,6 +103,16 @@ export default function ConsultaPublicaPage() {
     return obrasFiltradas.slice(inicio, inicio + ITENS_POR_PAGINA);
   }, [obrasFiltradas, paginaAtual]);
 
+  function handleObraSolicitada(obraId: string) {
+    setObras((prev) =>
+      prev.map((o) =>
+        o.id === obraId
+          ? { ...o, quantidade_disponivel: Math.max(0, o.quantidade_disponivel - 1) }
+          : o
+      )
+    );
+  }
+
   async function handleConsultarEmprestimos(e: React.FormEvent) {
     e.preventDefault();
     const docLimpo = documentoInput.trim();
@@ -118,19 +143,37 @@ export default function ConsultaPublicaPage() {
     }
   }
 
+  const staffLogado = isStaffRole(roleUsuario);
+
   return (
     <div className="space-y-8">
       <section aria-labelledby="titulo-pagina" className="space-y-5">
-        <div>
-          <h1
-            id="titulo-pagina"
-            className="text-2xl sm:text-3xl font-semibold tracking-tight text-stone-950"
-          >
-            Consulta ao Acervo
-          </h1>
-          <p className="text-sm text-stone-600 mt-1.5 max-w-2xl">
-            Pesquise os livros disponíveis na Biblioteca Municipal de Choró ou acompanhe os prazos de devolução dos seus empréstimos em aberto.
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1
+              id="titulo-pagina"
+              className="text-2xl sm:text-3xl font-semibold tracking-tight text-stone-950"
+            >
+              Consulta ao Acervo
+            </h1>
+            <p className="text-sm text-stone-600 mt-1.5 max-w-2xl">
+              Pesquise os livros disponíveis na Biblioteca Municipal de Choró, solicite empréstimos com sua conta de leitor ou acompanhe seus prazos de devolução.
+            </p>
+          </div>
+
+          {!roleUsuario && (
+            <p className="text-xs text-stone-600">
+              Quer retirar livros?{" "}
+              <Link href="/cadastro" className="font-medium text-brand-700 hover:underline">
+                Crie sua conta de leitor
+              </Link>{" "}
+              ou{" "}
+              <Link href="/login" className="font-medium text-brand-700 hover:underline">
+                entre
+              </Link>
+              .
+            </p>
+          )}
         </div>
 
         <div
@@ -161,7 +204,7 @@ export default function ConsultaPublicaPage() {
                 : "border-transparent text-stone-500 hover:text-stone-900"
             }`}
           >
-            Meus empréstimos
+            Consulta rápida de prazos
           </button>
         </div>
       </section>
@@ -273,6 +316,7 @@ export default function ConsultaPublicaPage() {
               <div className="bg-white border border-stone-200 rounded-md divide-y divide-stone-200">
                 {obrasPaginadas.map((obra) => {
                   const disponivel = obra.quantidade_disponivel > 0;
+
                   return (
                     <article
                       key={obra.id}
@@ -295,22 +339,52 @@ export default function ConsultaPublicaPage() {
                         </div>
                       </div>
 
-                      <div className="sm:text-right shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1 pt-2 sm:pt-0 border-t sm:border-t-0 border-stone-100">
-                        <div className="inline-flex items-center gap-2 text-sm font-medium">
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              disponivel ? "bg-emerald-700" : "bg-stone-400"
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <span className={disponivel ? "text-emerald-900" : "text-stone-600"}>
-                            {disponivel ? "Disponível" : "Indisponível"}
-                          </span>
+                      <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-stone-100">
+                        <div className="sm:text-right">
+                          <div className="inline-flex items-center gap-2 text-sm font-medium">
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                disponivel ? "bg-emerald-700" : "bg-stone-400"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className={disponivel ? "text-emerald-900" : "text-stone-600"}>
+                              {disponivel ? "Disponível" : "Indisponível"}
+                            </span>
+                          </div>
+                          <p className="text-xs text-stone-500 tabular-nums">
+                            {obra.quantidade_disponivel} de {obra.quantidade_total}{" "}
+                            {obra.quantidade_total === 1 ? "exemplar" : "exemplares"}
+                          </p>
                         </div>
-                        <span className="text-xs text-stone-500 tabular-nums">
-                          {obra.quantidade_disponivel} de {obra.quantidade_total}{" "}
-                          {obra.quantidade_total === 1 ? "exemplar" : "exemplares"}
-                        </span>
+
+                        {disponivel && roleUsuario === "leitor" && (
+                          <button
+                            type="button"
+                            onClick={() => setObraParaEmprestimo(obra)}
+                            className="px-3 py-1.5 rounded-md bg-brand-700 hover:bg-brand-800 text-white text-xs font-medium transition"
+                          >
+                            Pedir empréstimo
+                          </button>
+                        )}
+
+                        {disponivel && staffLogado && (
+                          <Link
+                            href={`/recepcao?obra=${encodeURIComponent(obra.codigo_barras || obra.titulo)}`}
+                            className="px-3 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-100 text-stone-800 text-xs font-medium transition"
+                          >
+                            Emprestar na recepção
+                          </Link>
+                        )}
+
+                        {disponivel && !roleUsuario && (
+                          <Link
+                            href="/login?redirect=/"
+                            className="px-3 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-100 text-stone-800 text-xs font-medium transition"
+                          >
+                            Entrar para pedir
+                          </Link>
+                        )}
                       </div>
                     </article>
                   );
@@ -332,7 +406,7 @@ export default function ConsultaPublicaPage() {
         <section aria-label="Consulta de empréstimos em aberto" className="space-y-5 max-w-3xl">
           <div className="bg-white border border-stone-200 rounded-md p-5 sm:p-6">
             <h2 className="text-base font-semibold text-stone-950">
-              Consultar empréstimos em aberto
+              Consultar empréstimos sem login
             </h2>
             <p className="text-sm text-stone-600 mt-1">
               Informe seu documento de identificação e data de nascimento para verificar os prazos de devolução. Por privacidade, nenhum dado pessoal do cadastro é exibido nesta tela.
@@ -448,6 +522,14 @@ export default function ConsultaPublicaPage() {
             </div>
           )}
         </section>
+      )}
+
+      {obraParaEmprestimo && (
+        <EmprestimoModal
+          obra={obraParaEmprestimo}
+          onFechar={() => setObraParaEmprestimo(null)}
+          onSolicitado={handleObraSolicitada}
+        />
       )}
     </div>
   );

@@ -1,5 +1,14 @@
+export type RoleUsuario = "leitor" | "bibliotecario" | "gestor";
+
+export interface PerfilUsuario {
+  user_id: string;
+  role: RoleUsuario;
+  criado_em: string;
+}
+
 export interface Leitor {
   id: string;
+  user_id?: string | null;
   nome: string;
   matricula: string;
   documento: string;
@@ -23,7 +32,7 @@ export interface Obra {
   atualizado_em: string;
 }
 
-export type StatusEmprestimo = "aberto" | "devolvido";
+export type StatusEmprestimo = "solicitado" | "aberto" | "devolvido" | "cancelado";
 
 export interface Emprestimo {
   id: string;

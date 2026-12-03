@@ -65,9 +65,14 @@ export default function RelatoriosSecretariaPage() {
     [dataInicio, dataFim]
   );
 
+  const emprestimosEfetivados = useMemo(
+    () => emprestimos.filter((e) => e.status === "aberto" || e.status === "devolvido"),
+    [emprestimos]
+  );
+
   const emprestimosNoPeriodo = useMemo(
-    () => emprestimos.filter((e) => dentroDoPeriodo(e.data_emprestimo)),
-    [emprestimos, dentroDoPeriodo]
+    () => emprestimosEfetivados.filter((e) => dentroDoPeriodo(e.data_emprestimo)),
+    [emprestimosEfetivados, dentroDoPeriodo]
   );
 
   const obrasCatalogadasNoPeriodo = useMemo(
@@ -192,7 +197,7 @@ export default function RelatoriosSecretariaPage() {
                 {emprestimosNoPeriodo.length}
               </p>
               <p className="text-xs text-stone-500 mt-1 tabular-nums">
-                Total acumulado: {emprestimos.length}
+                Total acumulado: {emprestimosEfetivados.length}
               </p>
             </div>
 

@@ -68,9 +68,13 @@ export function validarSituacaoLeitorParaEmprestimo(
     );
   }
 
-  if (emprestimosAbertos.length >= REGRAS_NEGOCIO.LIMITE_LIVROS_POR_LEITOR) {
+  const ativos = emprestimosAbertos.filter(
+    (e) => e.status === "aberto" || e.status === "solicitado"
+  );
+
+  if (ativos.length >= REGRAS_NEGOCIO.LIMITE_LIVROS_POR_LEITOR) {
     motivosBloqueio.push(
-      `Limite atingido: o leitor já possui ${emprestimosAbertos.length} obras emprestadas (máximo de ${REGRAS_NEGOCIO.LIMITE_LIVROS_POR_LEITOR} por leitor).`
+      `Limite atingido: o leitor já possui ${ativos.length} obras entre empréstimos ativos e solicitações (máximo de ${REGRAS_NEGOCIO.LIMITE_LIVROS_POR_LEITOR} por leitor).`
     );
   }
 

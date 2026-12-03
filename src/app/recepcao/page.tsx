@@ -18,8 +18,10 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import {
   calcularDataLimite,
+  calcularIdade,
   calcularSuspensaoDevolucao,
   formatarDataBR,
+  REGRAS_NEGOCIO,
   validarClassificacaoEtaria,
   validarSituacaoLeitorParaEmprestimo,
 } from "@/lib/regras-negocio";
@@ -216,6 +218,12 @@ export default function RecepcaoPage() {
     }
 
     if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const obraParam = params.get("obra");
+      if (obraParam) {
+        setBuscaObraInput(obraParam);
+      }
+
       setModoOffline(!navigator.onLine);
       const handleOnline = () => setModoOffline(false);
       const handleOffline = () => setModoOffline(true);
@@ -379,7 +387,9 @@ export default function RecepcaoPage() {
     }
 
     const emprestimosAbertosLeitor = emprestimos.filter(
-      (emp) => emp.leitor_id === leitor.id && emp.status === "aberto"
+      (emp) =>
+        emp.leitor_id === leitor.id &&
+        (emp.status === "aberto" || emp.status === "solicitado")
     );
 
     const validacaoLeitor = validarSituacaoLeitorParaEmprestimo(leitor, emprestimosAbertosLeitor);
@@ -717,6 +727,104 @@ export default function RecepcaoPage() {
     await handleRegistrarDevolucao(emprestimoCorrespondente.id);
   }
 
+  async function handleConfirmarEntrega(emprestimoId: string) {
+    setMensagemFeedback(null);
+    const emp = emprestimos.find((e) => e.id === emprestimoId && e.status === "solicitado");
+    if (!emp) return;
+
+    const agoraISO = new Date().toISOString();
+    const novaDataLimite = calcularDataLimite();
+
+    setSalvando(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("emprestimos")
+        .update({
+          status: "aberto",
+          data_emprestimo: agoraISO,
+          data_limite: novaDataLimite,
+          operador_id: operadorId,
+        })
+        .eq("id", emprestimoId);
+
+      if (error) throw error;
+
+      const novosEmprestimos = emprestimos.map((e) =>
+        e.id === emprestimoId
+          ? {
+              ...e,
+              status: "aberto" as const,
+              data_emprestimo: agoraISO,
+              data_limite: novaDataLimite,
+              operador_id: operadorId,
+            }
+          : e
+      );
+      setEmprestimos(novosEmprestimos);
+      salvarCacheLocal({ leitores, obras, emprestimos: novosEmprestimos });
+      setMensagemFeedback({
+        tipo: "sucesso",
+        texto: `Entrega confirmada: "${emp.obra?.titulo}" entregue a ${emp.leitor?.nome}. Devolução até ${formatarDataBR(novaDataLimite)}.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao confirmar entrega.";
+      setMensagemFeedback({ tipo: "erro", texto: msg });
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function handleCancelarSolicitacaoRecepcao(emprestimoId: string) {
+    setMensagemFeedback(null);
+    const emp = emprestimos.find((e) => e.id === emprestimoId && e.status === "solicitado");
+    if (!emp) return;
+
+    const agoraISO = new Date().toISOString();
+    const obraAtual = obras.find((o) => o.id === emp.obra_id);
+    const novaDisp = obraAtual
+      ? Math.min(obraAtual.quantidade_total, obraAtual.quantidade_disponivel + 1)
+      : 1;
+
+    setSalvando(true);
+    try {
+      const supabase = createClient();
+      const { error: empErr } = await supabase
+        .from("emprestimos")
+        .update({ status: "cancelado" })
+        .eq("id", emprestimoId);
+
+      if (empErr) throw empErr;
+
+      const { error: obraErr } = await supabase
+        .from("obras")
+        .update({ quantidade_disponivel: novaDisp, atualizado_em: agoraISO })
+        .eq("id", emp.obra_id);
+
+      if (obraErr) throw obraErr;
+
+      const novosEmprestimos = emprestimos.map((e) =>
+        e.id === emprestimoId ? { ...e, status: "cancelado" as const } : e
+      );
+      const novasObras = obras.map((o) =>
+        o.id === emp.obra_id ? { ...o, quantidade_disponivel: novaDisp } : o
+      );
+
+      setEmprestimos(novosEmprestimos);
+      setObras(novasObras);
+      salvarCacheLocal({ leitores, obras: novasObras, emprestimos: novosEmprestimos });
+      setMensagemFeedback({
+        tipo: "sucesso",
+        texto: `Solicitação de "${emp.obra?.titulo}" cancelada e exemplar devolvido ao estoque.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao cancelar solicitação.";
+      setMensagemFeedback({ tipo: "erro", texto: msg });
+    } finally {
+      setSalvando(false);
+    }
+  }
+
   async function handleCadastrarLeitor(e: React.FormEvent) {
     e.preventDefault();
     setMensagemFeedback(null);
@@ -1012,11 +1120,72 @@ export default function RecepcaoPage() {
 
   const hojeStr = new Date().toISOString().split("T")[0];
 
-  // Empréstimos filtrados e paginados
+  // Solicitações online aguardando retirada e empréstimos em aberto
+  const solicitacoesAguardando = useMemo(
+    () => emprestimos.filter((e) => e.status === "solicitado"),
+    [emprestimos]
+  );
+
   const emprestimosAbertos = useMemo(
     () => emprestimos.filter((e) => e.status === "aberto"),
     [emprestimos]
   );
+
+  // Pré-validação em tempo real no balcão (leitor + obra)
+  const leitorPreview = useMemo(() => {
+    const termo = buscaLeitorInput.trim().toLowerCase();
+    if (!termo) return null;
+    return (
+      leitores.find(
+        (l) =>
+          l.matricula.toLowerCase() === termo ||
+          l.documento.toLowerCase() === termo ||
+          l.nome.toLowerCase() === termo
+      ) ||
+      (termo.length >= 3
+        ? leitores.find((l) => l.nome.toLowerCase().includes(termo))
+        : null) ||
+      null
+    );
+  }, [buscaLeitorInput, leitores]);
+
+  const validacaoLeitorPreview = useMemo(() => {
+    if (!leitorPreview) return null;
+    const ativosDoLeitor = emprestimos.filter(
+      (e) =>
+        e.leitor_id === leitorPreview.id &&
+        (e.status === "aberto" || e.status === "solicitado")
+    );
+    return {
+      ...validarSituacaoLeitorParaEmprestimo(leitorPreview, ativosDoLeitor),
+      ativosCount: ativosDoLeitor.length,
+      idade: calcularIdade(leitorPreview.data_nascimento),
+    };
+  }, [leitorPreview, emprestimos]);
+
+  const obraPreview = useMemo(() => {
+    const termo = buscaObraInput.trim().toLowerCase();
+    if (!termo) return null;
+    return (
+      obras.find(
+        (o) =>
+          (o.codigo_barras && o.codigo_barras.toLowerCase() === termo) ||
+          o.titulo.toLowerCase() === termo
+      ) ||
+      (termo.length >= 3
+        ? obras.find((o) => o.titulo.toLowerCase().includes(termo))
+        : null) ||
+      null
+    );
+  }, [buscaObraInput, obras]);
+
+  const validacaoIdadePreview = useMemo(() => {
+    if (!leitorPreview || !obraPreview) return null;
+    return validarClassificacaoEtaria(
+      leitorPreview.data_nascimento,
+      obraPreview.classificacao_etaria
+    );
+  }, [leitorPreview, obraPreview]);
 
   const emprestimosFiltrados = useMemo(() => {
     return emprestimosAbertos.filter((emp) => {
@@ -1171,7 +1340,7 @@ export default function RecepcaoPage() {
               : "border-transparent text-stone-500 hover:text-stone-900"
           }`}
         >
-          Empréstimos e devoluções ({emprestimosAbertos.length})
+          Empréstimos e devoluções ({emprestimosAbertos.length + solicitacoesAguardando.length})
         </button>
 
         <button
@@ -1242,12 +1411,47 @@ export default function RecepcaoPage() {
                       <input
                         id="input-leitor"
                         type="text"
+                        list="lista-leitores-balcao"
                         required
                         value={buscaLeitorInput}
                         onChange={(e) => setBuscaLeitorInput(e.target.value)}
                         placeholder="Ex.: 2026001 ou nome do leitor"
                         className="w-full px-3 py-2 bg-white border border-stone-300 rounded-md text-sm text-stone-900"
                       />
+                      <datalist id="lista-leitores-balcao">
+                        {leitores.map((l) => (
+                          <option key={l.id} value={l.matricula}>
+                            {l.nome} ({l.documento})
+                          </option>
+                        ))}
+                      </datalist>
+
+                      {leitorPreview && validacaoLeitorPreview && (
+                        <div
+                          className={`mt-2 p-2.5 rounded border text-xs ${
+                            validacaoLeitorPreview.apto
+                              ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                              : "border-red-200 bg-red-50/70 text-red-950"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-medium">
+                            <span>{leitorPreview.nome}</span>
+                            <span className="tabular-nums">
+                              {validacaoLeitorPreview.ativosCount}/
+                              {REGRAS_NEGOCIO.LIMITE_LIVROS_POR_LEITOR} livros
+                            </span>
+                          </div>
+                          <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">
+                            Matrícula {leitorPreview.matricula} · {validacaoLeitorPreview.idade} anos ·{" "}
+                            {validacaoLeitorPreview.apto ? "Apto para empréstimo" : "Bloqueado"}
+                          </p>
+                          {!validacaoLeitorPreview.apto && (
+                            <p className="text-[11px] mt-1 font-medium">
+                              {validacaoLeitorPreview.motivosBloqueio[0]}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -1260,12 +1464,52 @@ export default function RecepcaoPage() {
                       <input
                         id="input-obra"
                         type="text"
+                        list="lista-obras-balcao"
                         required
                         value={buscaObraInput}
                         onChange={(e) => setBuscaObraInput(e.target.value)}
                         placeholder="Ex.: 9788503011051 ou O Quinze"
                         className="w-full px-3 py-2 bg-white border border-stone-300 rounded-md text-sm text-stone-900"
                       />
+                      <datalist id="lista-obras-balcao">
+                        {obras
+                          .filter((o) => o.quantidade_disponivel > 0)
+                          .map((o) => (
+                            <option key={o.id} value={o.codigo_barras || o.titulo}>
+                              {o.titulo} — {o.autor} ({o.quantidade_disponivel} disp.)
+                            </option>
+                          ))}
+                      </datalist>
+
+                      {obraPreview && (
+                        <div
+                          className={`mt-2 p-2.5 rounded border text-xs ${
+                            obraPreview.quantidade_disponivel > 0 &&
+                            (!validacaoIdadePreview || validacaoIdadePreview.permitido)
+                              ? "border-stone-200 bg-stone-50 text-stone-800"
+                              : "border-red-200 bg-red-50/70 text-red-950"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-medium">
+                            <span className="truncate">{obraPreview.titulo}</span>
+                            <span className="tabular-nums shrink-0">
+                              {obraPreview.quantidade_disponivel} disp.
+                            </span>
+                          </div>
+                          <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">
+                            Classificação:{" "}
+                            {obraPreview.classificacao_etaria
+                              ? `${obraPreview.classificacao_etaria} anos`
+                              : "Livre"}{" "}
+                            · Devolução até {formatarDataBR(calcularDataLimite())}
+                          </p>
+                          {validacaoIdadePreview && !validacaoIdadePreview.permitido && (
+                            <p className="text-[11px] mt-1 font-medium">
+                              {validacaoIdadePreview.mensagem}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -1325,7 +1569,62 @@ export default function RecepcaoPage() {
                 </div>
               </div>
 
-              <div className="lg:col-span-8 space-y-3">
+              <div className="lg:col-span-8 space-y-4">
+                {solicitacoesAguardando.length > 0 && (
+                  <div className="bg-white border border-stone-200 rounded-md">
+                    <div className="px-5 py-3.5 border-b border-stone-200">
+                      <h2 className="text-base font-semibold text-stone-950">
+                        Solicitações online aguardando retirada ({solicitacoesAguardando.length})
+                      </h2>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        Confirme a entrega do livro ao leitor no balcão para iniciar o prazo de 14 dias.
+                      </p>
+                    </div>
+                    <ul className="divide-y divide-stone-200">
+                      {solicitacoesAguardando.map((sol) => (
+                        <li
+                          key={sol.id}
+                          className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-medium text-stone-950">
+                                {sol.obra?.titulo || "Obra"}
+                              </p>
+                              <span className="font-mono text-[11px] text-stone-500">
+                                #{sol.id.slice(0, 8).toUpperCase()}
+                              </span>
+                            </div>
+                            <p className="text-xs text-stone-600 mt-0.5 tabular-nums">
+                              {sol.leitor?.nome || "Leitor"} · Matrícula{" "}
+                              {sol.leitor?.matricula || "—"} · Pedido em{" "}
+                              {formatarDataBR(sol.data_emprestimo)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={salvando || modoOffline}
+                              onClick={() => handleConfirmarEntrega(sol.id)}
+                              className="px-3 py-1.5 rounded bg-brand-700 hover:bg-brand-800 disabled:opacity-50 text-white text-xs font-medium"
+                            >
+                              Confirmar entrega
+                            </button>
+                            <button
+                              type="button"
+                              disabled={salvando || modoOffline}
+                              onClick={() => handleCancelarSolicitacaoRecepcao(sol.id)}
+                              className="px-2.5 py-1.5 rounded border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-xs font-medium text-stone-700"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 <div className="bg-white border border-stone-200 rounded-md">
                   <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
                     <h2 className="text-base font-semibold text-stone-950">

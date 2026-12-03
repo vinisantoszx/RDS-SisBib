@@ -1,14 +1,16 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { isStaffRole, obterRoleUsuario } from "@/lib/auth-role";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/recepcao";
+  const redirectParam = searchParams.get("redirect");
 
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
@@ -27,7 +29,7 @@ function LoginForm() {
     setCarregando(true);
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password: senha,
       });
@@ -36,14 +38,26 @@ function LoginForm() {
         if (error.message.toLowerCase().includes("invalid login credentials")) {
           setErro("E-mail ou senha incorretos. Verifique os dados informados.");
         } else if (error.message.toLowerCase().includes("email not confirmed")) {
-          setErro("Este endereço de e-mail ainda não foi confirmado.");
+          setErro("Confirme seu endereço de e-mail antes de entrar.");
         } else {
           setErro(`Não foi possível entrar: ${error.message}`);
         }
         return;
       }
 
-      router.push(redirectTo);
+      const role = await obterRoleUsuario(supabase, data.user);
+      const staff = isStaffRole(role);
+
+      let destino = staff ? "/recepcao" : "/leitor";
+      if (redirectParam) {
+        const isRedirectStaff =
+          redirectParam.startsWith("/recepcao") || redirectParam.startsWith("/relatorios");
+        if (staff || !isRedirectStaff) {
+          destino = redirectParam;
+        }
+      }
+
+      router.push(destino);
       router.refresh();
     } catch {
       setErro("Não foi possível conectar ao serviço de autenticação.");
@@ -55,11 +69,9 @@ function LoginForm() {
   return (
     <div className="max-w-sm mx-auto mt-8 sm:mt-12 bg-white border border-stone-200 rounded-md p-6 sm:p-8">
       <div className="mb-6">
-        <h1 className="text-xl font-semibold tracking-tight text-stone-950">
-          Acesso restrito
-        </h1>
+        <h1 className="text-xl font-semibold tracking-tight text-stone-950">Entrar</h1>
         <p className="text-sm text-stone-600 mt-1">
-          Área destinada aos operadores da biblioteca e à Secretaria Municipal de Cultura e Educação.
+          Acesse sua conta de leitor ou a área administrativa da biblioteca.
         </p>
       </div>
 
@@ -76,7 +88,7 @@ function LoginForm() {
       <form onSubmit={handleLogin} className="space-y-4">
         <div>
           <label htmlFor="email" className="block text-xs font-medium text-stone-700 mb-1.5">
-            E-mail institucional
+            E-mail
           </label>
           <input
             id="email"
@@ -85,7 +97,7 @@ function LoginForm() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="nome@choro.ce.gov.br"
+            placeholder="nome@exemplo.com"
             className="w-full px-3 py-2 bg-white border border-stone-300 rounded-md text-sm text-stone-900 placeholder:text-stone-400"
           />
         </div>
@@ -116,6 +128,13 @@ function LoginForm() {
           <span>{carregando ? "Entrando..." : "Entrar"}</span>
         </button>
       </form>
+
+      <div className="mt-6 pt-4 border-t border-stone-200 text-center text-xs text-stone-600">
+        Quer pedir livros emprestados e ainda não tem conta?{" "}
+        <Link href="/cadastro" className="font-medium text-brand-700 hover:underline">
+          Criar conta de leitor
+        </Link>
+      </div>
     </div>
   );
 }
